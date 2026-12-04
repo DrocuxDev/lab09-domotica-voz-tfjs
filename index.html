@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Domótica por Voz con TensorFlow.js - SENATI</title>
+    <style>
+        body {
+            font-family: 'Segoe UI', Arial, sans-serif;
+            background: #0f172a;
+            color: #f8fafc;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            padding: 24px;
+            margin: 0;
+        }
+        h1 { margin-bottom: 4px; color: #2dd4bf; }
+        p.sub { color: #94a3b8; margin-top: 0; margin-bottom: 20px; }
+        .panel {
+            background: #1e293b;
+            border-radius: 16px;
+            padding: 24px;
+            width: 400px;
+            max-width: 100%;
+            box-shadow: 0 12px 28px rgba(0,0,0,0.45);
+            text-align: center;
+        }
+        .botones { display: flex; gap: 10px; justify-content: center; margin-bottom: 18px; }
+        button {
+            padding: 10px 20px;
+            font-size: 14px;
+            font-weight: bold;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            color: white;
+        }
+        button:disabled { opacity: 0.55; cursor: not-allowed; }
+        #btnIniciar { background: #0d9488; }
+        #btnIniciar:hover:not(:disabled) { background: #0f766e; }
+        #btnDetener { background: #475569; }
+        #btnDetener:hover:not(:disabled) { background: #334155; }
+        .foco-box {
+            margin: 14px auto;
+            width: 130px;
+            height: 130px;
+            border-radius: 50%;
+            background: #334155;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 52px;
+            transition: all 0.3s ease;
+            border: 4px solid #475569;
+        }
+        .encendido {
+            background: #facc15;
+            box-shadow: 0 0 40px #facc15;
+            border-color: #fef08a;
+        }
+        .alerta {
+            background: #dc2626;
+            box-shadow: 0 0 40px #ef4444;
+            border-color: #fca5a5;
+            animation: parpadeo 0.6s infinite;
+        }
+        @keyframes parpadeo {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.45; }
+        }
+        #estadoSistema {
+            font-size: 18px;
+            font-weight: bold;
+            margin: 10px 0 16px 0;
+            color: #e2e8f0;
+        }
+        #probabilidades {
+            text-align: left;
+            background: #0f172a;
+            padding: 12px;
+            border-radius: 10px;
+            font-size: 13px;
+            margin-bottom: 14px;
+        }
+        .fila-clase { margin-bottom: 6px; }
+        .barra-bg { background: #334155; height: 8px; border-radius: 4px; overflow: hidden; }
+        .barra-fill { background: #2dd4bf; height: 100%; width: 0%; transition: width 0.15s; }
+        #historial {
+            text-align: left;
+            font-size: 12px;
+            color: #94a3b8;
+            max-height: 90px;
+            overflow-y: auto;
+            border-top: 1px solid #334155;
+            padding-top: 8px;
+        }
+    </style>
+</head>
+<body>
+    <h1>Panel de Domótica por Voz</h1>
+    <p class="sub">Reconocimiento de audio en el navegador con TensorFlow.js</p>
+
+    <div class="panel">
+        <div class="botones">
+            <button id="btnIniciar" onclick="iniciarEscucha()">Activar Micrófono</button>
+            <button id="btnDetener" onclick="detenerEscucha()" disabled>Detener</button>
+        </div>
+
+        <div id="foco" class="foco-box">💡</div>
+        <div id="estadoSistema">Sistema en espera...</div>
+
+        <div id="probabilidades">Presiona "Activar Micrófono" para comenzar.</div>
+        <div id="historial"><strong>Historial de comandos:</strong></div>
+    </div>
+
+    <!-- Librerías de TensorFlow.js y Speech Commands -->
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@1.3.1/dist/tf.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/speech-commands@0.4.0/dist/speech-commands.min.js"></script>
+
+    <script>
+        // Resuelve la URL absoluta requerida por speech-commands
+        const URL_MODELO = new URL("./my_audio_model/", window.location.href).href;
+        let recognizer = null;
+        let ultimoComando = "";
+
+        async function crearModelo() {
+            const checkpointURL = URL_MODELO + "model.json";
+            const metadataURL = URL_MODELO + "metadata.json";
+
+            const rec = speechCommands.create(
+                "BROWSER_FFT",
+                undefined,
+                checkpointURL,
+                metadataURL
+            );
+            await rec.ensureModelLoaded();
+            return rec;
+        }
+
+        async function iniciarEscucha() {
+            const btnIniciar = document.getElementById("btnIniciar");
+            const btnDetener = document.getElementById("btnDetener");
+            const estado = document.getElementById("estadoSistema");
+
+            btnIniciar.disabled = true;
+            estado.textContent = "Cargando modelo de audio...";
+
+            try {
+                if (!recognizer) {
+                    recognizer = await crearModelo();
+                }
+                const clases = recognizer.wordLabels();
+
+                btnDetener.disabled = false;
+                estado.textContent = "Escuchando comandos...";
+
+                recognizer.listen(result => {
+                    const scores = result.scores;
+                    let htmlBarras = "";
+                    let mejorIndice = 0;
+
+                    for (let i = 0; i < clases.length; i++) {
+                        const porcentaje = (scores[i] * 100).toFixed(1);
+                        if (scores[i] > scores[mejorIndice]) mejorIndice = i;
+
+                        htmlBarras += `
+                            <div class="fila-clase">
+                                <div>${clases[i]}: <strong>${porcentaje}%</strong></div>
+                                <div class="barra-bg">
+                                    <div class="barra-fill" style="width:${porcentaje}%"></div>
+                                </div>
+                            </div>`;
+                    }
+                    document.getElementById("probabilidades").innerHTML = htmlBarras;
+
+                    // Ejecutar acción solo si supera 80% de confianza
+                    const comando = clases[mejorIndice].toLowerCase();
+                    const confianza = scores[mejorIndice];
+
+                    if (confianza >= 0.80 && comando !== ultimoComando) {
+                        ejecutarAccion(comando, (confianza * 100).toFixed(0));
+                    }
+                }, {
+                    includeSpectrogram: false,
+                    probabilityThreshold: 0.75,
+                    invokeCallbackOnNoiseAndUnknown: true,
+                    overlapFactor: 0.50
+                });
+            } catch (err) {
+                console.error(err);
+                estado.textContent = "Error al iniciar micrófono: " + (err.message || err);
+                btnIniciar.disabled = false;
+                btnDetener.disabled = true;
+            }
+        }
+
+        function ejecutarAccion(comando, pct) {
+            const foco = document.getElementById("foco");
+            const estado = document.getElementById("estadoSistema");
+
+            if (comando.includes("encender")) {
+                foco.className = "foco-box encendido";
+                foco.textContent = "💡";
+                estado.textContent = "Luz Principal: ENCENDIDA";
+                registrarHistorial(`ENCENDER (${pct}%)`);
+                ultimoComando = comando;
+            } else if (comando.includes("apagar")) {
+                foco.className = "foco-box";
+                foco.textContent = "🌙";
+                estado.textContent = "Luz Principal: APAGADA";
+                registrarHistorial(`APAGAR (${pct}%)`);
+                ultimoComando = comando;
+            } else if (comando.includes("alerta")) {
+                foco.className = "foco-box alerta";
+                foco.textContent = "🚨";
+                estado.textContent = "¡MODO ALERTA ACTIVADO!";
+                registrarHistorial(`ALERTA (${pct}%)`);
+                ultimoComando = comando;
+            }
+        }
+
+        function registrarHistorial(texto) {
+            const hora = new Date().toLocaleTimeString();
+            const div = document.getElementById("historial");
+            div.innerHTML += `<div>[${hora}] Comando detectado: ${texto}</div>`;
+            div.scrollTop = div.scrollHeight;
+        }
+
+        async function detenerEscucha() {
+            if (recognizer && recognizer.isListening()) {
+                await recognizer.stopListening();
+            }
+            ultimoComando = "";
+            document.getElementById("btnIniciar").disabled = false;
+            document.getElementById("btnDetener").disabled = true;
+            document.getElementById("estadoSistema").textContent = "Micrófono detenido";
+        }
+    </script>
+</body>
+</html>
